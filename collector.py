@@ -21,7 +21,7 @@ LEGACY_FILE = DATA / "pubmed_studies.csv"
 STATE_FILE = DATA / "collector_state.json"
 LOG = DATA / "collector.log"
 
-MAX_RUNTIME_SECONDS = int(os.getenv("MAX_RUNTIME_SECONDS", "18000"))
+MAX_RUNTIME_SECONDS = int(os.getenv("MAX_RUNTIME_SECONDS", "120"))
 REQUEST_TIMEOUT = 90
 BATCH_SIZE = 200
 PUBMED_MAX_RESULTS_PER_WINDOW = 9000
