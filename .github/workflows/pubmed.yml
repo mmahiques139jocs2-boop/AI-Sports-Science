@@ -1,4 +1,5 @@
-name: AI Sports Science - PubMed Research
+
+name: AI Sports Science - Research Engine
 
 on:
   schedule:
@@ -8,28 +9,37 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: ai-sports-science-research
+  cancel-in-progress: false
+
 jobs:
   research:
     runs-on: ubuntu-latest
+    timeout-minutes: 350
+
+    env:
+      MAX_RUNTIME_SECONDS: "18000"
+
     steps:
       - name: Download repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
       - name: Install dependencies
         run: pip install requests
 
-      - name: Search and save studies
+      - name: Run research collector
         run: python collector.py
 
-      - name: Save results to repository
+      - name: Save research database and progress
         run: |
           git config user.name "AI Sports Science Bot"
           git config user.email "bot@users.noreply.github.com"
-          git add data/pubmed_studies.csv
-          git diff --cached --quiet || git commit -m "Update research library"
+          git add data/
+          git diff --cached --quiet || git commit -m "Update scientific research database"
           git push
