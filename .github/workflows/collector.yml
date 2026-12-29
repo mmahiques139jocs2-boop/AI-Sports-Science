@@ -1,1 +1,51 @@
+name: AI Sports Science - Collector
 
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ai-sports-science-data
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      MAX_RUNTIME_SECONDS: "120"
+      REQUEST_TIMEOUT_SECONDS: "12"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: python -m pip install --upgrade pip requests
+
+      - name: Run collector
+        run: python collector.py
+
+      - name: Save data and progress, even after collector errors
+        if: always()
+        run: |
+          git config user.name "AI Sports Science Bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add data/
+          if git diff --cached --quiet; then
+            echo "No data changes to commit."
+            exit 0
+          fi
+          git commit -m "Update research collection data"
+          git pull --rebase origin main
+          git push
