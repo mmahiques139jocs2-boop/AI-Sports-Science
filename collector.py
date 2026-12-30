@@ -596,11 +596,23 @@ def main():
     try:
         fn(records,state,started)
     except Exception as exc:
-        write_records(records); save_state(state)
+        # A temporary outage in one provider must not pin the collector to
+        # that source forever. Preserve all checkpoints and rotate to the
+        # other metadata source on the next scheduled execution.
+        write_records(records)
+        state["next_source"] = next_source
+        state["last_source_error"] = {
+            "source": name,
+            "error": f"{type(exc).__name__}: {exc}",
+            "recorded_utc": utcnow()
+        }
+        save_state(state)
         log(f"ERROR {name}: {type(exc).__name__}: {exc}")
-        raise
+        log(f"Source skipped for this run; next source will be {next_source}. Checkpoint preserved.")
+        return
 
     state["next_source"] = next_source
+    state.pop("last_source_error", None)
     write_records(records); save_state(state)
     log(f"Run finished. Source={name}; next={next_source}; unique records={len(records)}; complete={state['completed']}")
 
