@@ -152,6 +152,25 @@ def request_json(url, params=None, method="GET", data=None):
                 time.sleep(delay)
     raise RuntimeError(f"API request failed after retries: {last_error}")
 
+def request_text(url, params=None):
+    """GET text/XML resources with pacing and retry handling."""
+    last = None
+    for attempt in range(5):
+        try:
+            paced_request()
+            r = SESSION.get(url, params=params, timeout=REQUEST_TIMEOUT)
+            r.raise_for_status()
+            return r.text
+        except RequestException as exc:
+            last = exc
+            response = getattr(exc, "response", None)
+            status = getattr(response, "status_code", None)
+            delay = retry_delay(response, attempt) if status in (429, 503) else min(30.0, 2.0 ** attempt)
+            log(f"Text/XML retry {attempt+1}/5 {url}: {exc}; waiting {delay:.1f}s")
+            if attempt < 4:
+                time.sleep(delay)
+    raise RuntimeError(f"Text/XML request failed after retries: {last}")
+
 def request_bytes(url, data):
     last = None
     for attempt in range(5):
@@ -288,14 +307,13 @@ def write_records(records):
         MIGRATION_MARKER.write_text("Legacy CSV migrated to compressed 5-year partitions.\\n", encoding="utf-8")
     MIGRATION_NEEDED = False
 
-def queue_pdf(row, pdf_url, license_name=""):
-    if not pdf_url or not pdf_url.startswith("https://"):
-        return
+def queue_pdf(row, pdf_url="", license_name="", text_url=""):
+    """Queue an authorized PMC Cloud PDF, or its plain-text full-text fallback."""
+    download_url = pdf_url or text_url
+    if not download_url or not download_url.startswith("https://"):
+        return False
     QUEUE_PATH.touch(exist_ok=True)
-    item_id = row.get("pmcid") or row.get("pmid") or row.get("doi") or hashlib.sha1(pdf_url.encode()).hexdigest()
-
-    # Do not append an already queued item, especially one already completed.
-    # Otherwise a later Europe PMC page could reset its status to pending.
+    item_id = row.get("pmcid") or row.get("pmid") or row.get("doi") or hashlib.sha1(download_url.encode()).hexdigest()
     with QUEUE_PATH.open("r", encoding="utf-8") as queue_file:
         for line in queue_file:
             try:
@@ -304,23 +322,77 @@ def queue_pdf(row, pdf_url, license_name=""):
                 continue
             existing_id = existing.get("id") or existing.get("pmcid") or existing.get("pmid") or existing.get("doi")
             if str(existing_id) == str(item_id):
-                return
-
+                return False
     item = {
-        "id": item_id,
-        "pmid": row.get("pmid", ""),
-        "pmcid": row.get("pmcid", ""),
-        "doi": row.get("doi", ""),
-        "title": row.get("title", ""),
-        "source_url": row.get("url", ""),
-        "pdf_url": pdf_url,
-        "license": license_name or "",
-        "status": "pending",
-        "attempts": 0,
-        "queued_utc": utcnow()
+        "id": item_id, "pmid": row.get("pmid", ""), "pmcid": row.get("pmcid", ""),
+        "doi": row.get("doi", ""), "title": row.get("title", ""),
+        "source_url": row.get("url", ""), "pdf_url": pdf_url or "",
+        "text_url": text_url or "", "download_url": download_url,
+        "file_type": "pdf" if pdf_url else "text", "license": license_name or "",
+        "status": "pending", "attempts": 0, "queued_utc": utcnow()
     }
     with QUEUE_PATH.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(item, ensure_ascii=False) + "\n")
+        f.write(json.dumps(item, ensure_ascii=False) + "\\n")
+    log(f"PMC full text queued: {item_id}; type={item['file_type']}")
+    return True
+
+def discover_pmc_fulltext(row):
+    """Resolve a PubMed PMCID through NCBI's current PMC AWS Open Data service."""
+    pmcid = (row.get("pmcid") or "").strip().upper()
+    if not pmcid.startswith("PMC") or not pmcid[3:].isdigit():
+        return "not_found"
+    base = "https://pmc-oa-opendata.s3.amazonaws.com/"
+    try:
+        listing = request_text(base, {"list-type": "2", "prefix": f"{pmcid}."})
+        root = ET.fromstring(listing)
+        keys = [n.text for n in root.findall(".//{*}Key")
+                if n.text and n.text.endswith(".json") and n.text.startswith(pmcid + ".")]
+        def version_number(key):
+            name = key.rsplit("/", 1)[-1]
+            try:
+                return int(name[len(pmcid) + 1:-5])
+            except (ValueError, IndexError):
+                return 0
+        for key in sorted(keys, key=version_number, reverse=True):
+            metadata = request_json(base + key)
+            if str(metadata.get("is_retracted", "")).lower() in ("yes", "true", "1"):
+                log(f"PMC item skipped because it is marked retracted: {pmcid}")
+                return "not_found"
+            pdf_url = metadata.get("pdf_url") or ""
+            text_url = metadata.get("text_url") or ""
+            license_name = metadata.get("license_code") or ""
+            if pdf_url or text_url:
+                return "queued" if queue_pdf(row, pdf_url, license_name, text_url) else "already_queued"
+        return "not_found"
+    except Exception as exc:
+        log(f"PMC full-text lookup failed for {pmcid}: {type(exc).__name__}: {exc}")
+        return "error"
+
+def discover_pmc_fulltext_batch(records, state, limit=20):
+    """Resumable backfill for PMCID records collected before PDF discovery was connected."""
+    if state.get("pdf_discovery_completed"):
+        return
+    cursor = state.get("pdf_discovery_cursor", "")
+    candidates = sorted((key, row) for key, row in records.items()
+                        if key > cursor and (row.get("pmcid") or "").strip())
+    processed = 0
+    for key, row in candidates:
+        if processed >= limit:
+            break
+        result = discover_pmc_fulltext(row)
+        if result == "error":
+            save_state(state)
+            log(f"PMC discovery paused at {key}; it will be retried next run.")
+            return
+        state["pdf_discovery_cursor"] = key
+        processed += 1
+        save_state(state)
+    if len(candidates) <= processed:
+        state["pdf_discovery_completed"] = True
+        save_state(state)
+        log("PMC full-text backfill completed for existing records.")
+    else:
+        log(f"PMC full-text backfill checkpoint: {processed} records checked this run.")
 
 def pubmed_windows():
     today = date.today()
@@ -499,11 +571,6 @@ def run_epmc(records,state,started):
                 "retrieved_utc":utcnow()
             }
             upsert(records,row)
-            # Queue only links explicitly identified by Europe PMC as full-text PDF.
-            for link in (item.get("fullTextUrlList") or {}).get("fullTextUrl",[]) or []:
-                if (link.get("documentStyle") or "").lower() == "pdf" and link.get("url"):
-                    queue_pdf(row,link["url"],item.get("license"))
-                    break
         next_cursor=data.get("nextCursorMark")
         if not next_cursor or next_cursor==cursor:
             state["completed"]["europe_pmc"]=True
@@ -588,6 +655,10 @@ def main():
     if state["completed"]["pubmed"]:
         log("PubMed historical sweep is already complete; no other sources are enabled.")
         return
+
+    # Resumable PMC Cloud backfill; independent of paused providers.
+    if not state.get("pdf_discovery_completed"):
+        discover_pmc_fulltext_batch(records, state, limit=int(os.getenv("PMC_LOOKUPS_PER_RUN", "20")))
 
     name, fn = "PubMed", run_pubmed
     next_source = "pubmed"
