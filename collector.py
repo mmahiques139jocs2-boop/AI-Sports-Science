@@ -24,6 +24,7 @@ MIGRATION_NEEDED = CSV_PATH.exists() and not MIGRATION_MARKER.exists()
 STATE_PATH = DATA / "collector_state.json"
 LOG_PATH = DATA / "collector.log"
 QUEUE_PATH = DATA / "pdf_queue.jsonl"
+PMC_CHECKED_IDS = None
 
 MAX_RUNTIME = int(os.getenv("MAX_RUNTIME_SECONDS", "17400"))
 REQUEST_TIMEOUT = int(os.getenv("REQUEST_TIMEOUT_SECONDS", "12"))
@@ -308,19 +309,21 @@ def write_records(records):
     MIGRATION_NEEDED = False
 
 def pmc_discovery_known(pmcid):
-    """Avoid repeatedly checking PMCID records already represented in the queue ledger."""
-    if not QUEUE_PATH.exists():
-        return False
-    with QUEUE_PATH.open("r", encoding="utf-8") as f:
-        for line in f:
-            try:
-                item = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            existing_id = item.get("id") or item.get("pmcid") or item.get("pmid") or item.get("doi")
-            if str(existing_id) == str(pmcid):
-                return item.get("status") in ("pending", "processing", "completed", "failed", "unavailable")
-    return False
+    """Fast in-memory check for PMCID records already represented in the queue ledger."""
+    global PMC_CHECKED_IDS
+    if PMC_CHECKED_IDS is None:
+        PMC_CHECKED_IDS = set()
+        if QUEUE_PATH.exists():
+            with QUEUE_PATH.open("r", encoding="utf-8") as f:
+                for line in f:
+                    try:
+                        item = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    existing_id = item.get("id") or item.get("pmcid") or item.get("pmid") or item.get("doi")
+                    if existing_id:
+                        PMC_CHECKED_IDS.add(str(existing_id))
+    return str(pmcid) in PMC_CHECKED_IDS
 
 def record_pmc_unavailable(row):
     """Remember that a PMCID currently has no reusable PMC Cloud full-text file."""
@@ -336,6 +339,7 @@ def record_pmc_unavailable(row):
     }
     with QUEUE_PATH.open("a", encoding="utf-8") as f:
         f.write(json.dumps(item, ensure_ascii=False) + "\\n")
+    PMC_CHECKED_IDS.add(str(pmcid))
 
 def queue_pdf(row, pdf_url="", license_name="", text_url=""):
     """Queue an authorized PMC Cloud PDF, or its plain-text full-text fallback."""
@@ -356,6 +360,7 @@ def queue_pdf(row, pdf_url="", license_name="", text_url=""):
     }
     with QUEUE_PATH.open("a", encoding="utf-8") as f:
         f.write(json.dumps(item, ensure_ascii=False) + "\\n")
+    PMC_CHECKED_IDS.add(str(item_id))
     log(f"PMC full text queued: {item_id}; type={item['file_type']}")
     return True
 
