@@ -20,7 +20,6 @@ jobs:
       MAX_RUNTIME_SECONDS: "5400"
       REQUEST_TIMEOUT_SECONDS: "12"
       ENABLED_SOURCES: "pubmed"
-      PMC_LOOKUPS_PER_RUN: "1500"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -43,7 +42,7 @@ jobs:
         run: |
           git config user.name "AI Sports Science Bot"
           git config user.email "bot@users.noreply.github.com"
-          git add data/studies.csv data/studies/ data/collector_state.json data/collector.log data/pdf_queue.jsonl
+          git add data/studies.csv data/studies/ data/collector_state.json data/collector.log
           if git diff --cached --quiet; then
             echo "No data changes to commit."
             exit 0
