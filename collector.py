@@ -23,7 +23,7 @@ MAX_RUNTIME = int(os.getenv("MAX_RUNTIME_SECONDS", "120"))
 REQUEST_TIMEOUT = int(os.getenv("REQUEST_TIMEOUT_SECONDS", "12"))
 BATCH_SIZE = 100
 PUBMED_WINDOW_LIMIT = 9000
-START_DATE = date(1900, 1, 1)
+START_DATE = date(1800, 1, 1)
 
 QUERY_WORDS = (
     'tendon OR tendons OR ligament OR ligaments OR muscle OR muscular OR '
