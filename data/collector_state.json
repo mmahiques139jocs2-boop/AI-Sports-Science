@@ -10937,5 +10937,6 @@
     "error": "RuntimeError: Download failed after retries: 500 Server Error: Internal Server Error for url: https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi",
     "recorded_utc": "2026-12-30T23:00:59.802381+00:00"
   },
-  "pdf_discovery_cursor": "doi:10.1038/bjc.1966.55"
+  "pdf_discovery_cursor": "",
+  "pdf_discovery_completed": false
 }
