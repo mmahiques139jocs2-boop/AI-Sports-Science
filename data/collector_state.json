@@ -10918,8 +10918,8 @@
       "end": "2026-12-30"
     }
   ],
-  "pubmed_window_index": 2011,
-  "pubmed_retstart": 900,
+  "pubmed_window_index": 2021,
+  "pubmed_retstart": 10000,
   "epmc_cursor": "*",
   "openalex_cursor": "*",
   "completed": {
@@ -10927,5 +10927,10 @@
     "europe_pmc": false,
     "openalex": false
   },
-  "next_source": "europe_pmc"
+  "next_source": "pubmed",
+  "last_source_error": {
+    "source": "PubMed",
+    "error": "RuntimeError: Download failed after retries: 400 Client Error: Bad Request for url: https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi",
+    "recorded_utc": "2026-12-30T20:21:14.105187+00:00"
+  }
 }
