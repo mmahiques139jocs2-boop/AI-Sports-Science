@@ -5080,3 +5080,19 @@
 [2026-12-30T21:11:35.874542+00:00] Download retry 5/5: 400 Client Error: Bad Request for url: https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi; waiting 16.0s
 [2026-12-30T21:11:35.880771+00:00] ERROR PubMed: RuntimeError: Download failed after retries: 400 Client Error: Bad Request for url: https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi
 [2026-12-30T21:11:35.880838+00:00] Source skipped for this run; next source will be pubmed. Checkpoint preserved.
+[2026-12-30T21:32:58.696709+00:00] Start. Existing unique records=254724; max runtime=5400s
+[2026-12-30T21:34:12.409751+00:00] PMC full-text backfill checkpoint: 100 records checked this run.
+[2026-12-30T21:34:12.412164+00:00] Starting PubMed
+[2026-12-30T21:34:12.937721+00:00] PubMed window 1968-01-01..1968-01-31: 11910 results; resuming at 10000.
+[2026-12-30T21:34:12.942415+00:00] PubMed window 1968-01-01..1968-01-31 has 11910 results (limit 9000); split into 1968-01-01..1968-01-16 and 1968-01-17..1968-01-31.
+[2026-12-30T21:34:13.319420+00:00] PubMed window 1968-01-01..1968-01-16: 11626 results; resuming at 0.
+[2026-12-30T21:34:13.323885+00:00] PubMed window 1968-01-01..1968-01-16 has 11626 results (limit 9000); split into 1968-01-01..1968-01-08 and 1968-01-09..1968-01-16.
+[2026-12-30T21:34:13.725883+00:00] PubMed window 1968-01-01..1968-01-08: 11353 results; resuming at 0.
+[2026-12-30T21:34:13.730253+00:00] PubMed window 1968-01-01..1968-01-08 has 11353 results (limit 9000); split into 1968-01-01..1968-01-04 and 1968-01-05..1968-01-08.
+[2026-12-30T21:34:14.123239+00:00] PubMed window 1968-01-01..1968-01-04: 11232 results; resuming at 0.
+[2026-12-30T21:34:14.127694+00:00] PubMed window 1968-01-01..1968-01-04 has 11232 results (limit 9000); split into 1968-01-01..1968-01-02 and 1968-01-03..1968-01-04.
+[2026-12-30T21:34:14.535005+00:00] PubMed window 1968-01-01..1968-01-02: 11204 results; resuming at 0.
+[2026-12-30T21:34:14.539510+00:00] PubMed window 1968-01-01..1968-01-02 has 11204 results (limit 9000); split into 1968-01-01..1968-01-01 and 1968-01-02..1968-01-02.
+[2026-12-30T21:34:14.917630+00:00] PubMed window 1968-01-01..1968-01-01: 11199 results; resuming at 0.
+[2026-12-30T21:34:14.922116+00:00] ERROR PubMed: RuntimeError: PubMed returned 11199 results for a one-day window (1968-01-01); cannot safely split it further.
+[2026-12-30T21:34:14.922168+00:00] Source skipped for this run; next source will be pubmed. Checkpoint preserved.

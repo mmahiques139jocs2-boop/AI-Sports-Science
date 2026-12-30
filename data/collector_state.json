@@ -8087,6 +8087,26 @@
     },
     {
       "start": "1968-01-01",
+      "end": "1968-01-01"
+    },
+    {
+      "start": "1968-01-02",
+      "end": "1968-01-02"
+    },
+    {
+      "start": "1968-01-03",
+      "end": "1968-01-04"
+    },
+    {
+      "start": "1968-01-05",
+      "end": "1968-01-08"
+    },
+    {
+      "start": "1968-01-09",
+      "end": "1968-01-16"
+    },
+    {
+      "start": "1968-01-17",
       "end": "1968-01-31"
     },
     {
@@ -10919,7 +10939,7 @@
     }
   ],
   "pubmed_window_index": 2021,
-  "pubmed_retstart": 10000,
+  "pubmed_retstart": 0,
   "epmc_cursor": "*",
   "openalex_cursor": "*",
   "completed": {
@@ -10930,8 +10950,8 @@
   "next_source": "pubmed",
   "last_source_error": {
     "source": "PubMed",
-    "error": "RuntimeError: Download failed after retries: 400 Client Error: Bad Request for url: https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi",
-    "recorded_utc": "2026-12-30T21:11:35.874734+00:00"
+    "error": "RuntimeError: PubMed returned 11199 results for a one-day window (1968-01-01); cannot safely split it further.",
+    "recorded_utc": "2026-12-30T21:34:14.917749+00:00"
   },
-  "pdf_discovery_cursor": "doi:10.1017/s0022172400020143"
+  "pdf_discovery_cursor": "doi:10.1038/bjc.1958.32"
 }
