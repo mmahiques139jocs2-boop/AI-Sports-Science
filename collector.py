@@ -571,26 +571,26 @@ def main():
     state=load_state()
     log(f"Start. Existing unique records={len(records)}; max runtime={MAX_RUNTIME}s")
 
-    # Give PubMed and Europe PMC separate resumable runs. This prevents the
-    # very large historical PubMed sweep from starving PDF discovery in Europe PMC.
-    if not state["completed"]["pubmed"] or not state["completed"]["europe_pmc"]:
-        preferred = state.get("next_source", "pubmed")
-        if preferred not in ("pubmed", "europe_pmc"):
-            preferred = "pubmed"
-        if state["completed"][preferred]:
-            preferred = "europe_pmc" if preferred == "pubmed" else "pubmed"
-        if preferred == "pubmed":
-            name, fn = "PubMed", run_pubmed
-            next_source = "europe_pmc"
-        else:
-            name, fn = "Europe PMC", run_epmc
-            next_source = "pubmed"
-    elif not state["completed"]["openalex"]:
-        name, fn = "OpenAlex", run_openalex
-        next_source = "openalex"
-    else:
-        log("All sources are already complete; nothing to collect.")
+    # Source selection is controlled by the workflow environment. For now
+    # only PubMed is enabled; Europe PMC and OpenAlex are deliberately paused.
+    enabled_sources = {
+        item.strip().lower()
+        for item in os.getenv("ENABLED_SOURCES", "pubmed").split(",")
+        if item.strip()
+    }
+    unknown_sources = enabled_sources - {"pubmed", "europe_pmc", "openalex"}
+    if unknown_sources:
+        raise RuntimeError(f"Unknown ENABLED_SOURCES values: {sorted(unknown_sources)}")
+    if "pubmed" not in enabled_sources:
+        log("PubMed is disabled; no configured source is available in this collector run.")
         return
+
+    if state["completed"]["pubmed"]:
+        log("PubMed historical sweep is already complete; no other sources are enabled.")
+        return
+
+    name, fn = "PubMed", run_pubmed
+    next_source = "pubmed"
 
     log(f"Starting {name}")
     try:
