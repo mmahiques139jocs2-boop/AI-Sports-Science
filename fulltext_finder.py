@@ -189,7 +189,7 @@ def record_pmc_unavailable(row, reason="not_in_dataset"):
         "attempts": 0, "checked_utc": utcnow()
     }
     with QUEUE_PATH.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(item, ensure_ascii=False) + "\\n")
+        f.write(json.dumps(item, ensure_ascii=False) + "\n")
     PMC_CHECKED_IDS.add(item_id)
 
 def queue_pdf(row, pdf_url="", license_name="", text_url=""):
