@@ -652,13 +652,14 @@ def main():
         log("PubMed is disabled; no configured source is available in this collector run.")
         return
 
+    # Resumable PMC Cloud backfill; independent of paused providers.
+    # Run even if the PubMed historical metadata sweep has already completed.
+    if not state.get("pdf_discovery_completed"):
+        discover_pmc_fulltext_batch(records, state, limit=int(os.getenv("PMC_LOOKUPS_PER_RUN", "20")))
+
     if state["completed"]["pubmed"]:
         log("PubMed historical sweep is already complete; no other sources are enabled.")
         return
-
-    # Resumable PMC Cloud backfill; independent of paused providers.
-    if not state.get("pdf_discovery_completed"):
-        discover_pmc_fulltext_batch(records, state, limit=int(os.getenv("PMC_LOOKUPS_PER_RUN", "20")))
 
     name, fn = "PubMed", run_pubmed
     next_source = "pubmed"
