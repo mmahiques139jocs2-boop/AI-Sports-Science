@@ -3,7 +3,7 @@
 Sources: PubMed, Europe PMC and OpenAlex.
 Runs in short resumable batches; stores metadata and an OA-PDF processing queue.
 """
-import csv, json, os, time, hashlib
+import csv, gzip, json, os, time, hashlib
 import xml.etree.ElementTree as ET
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -14,7 +14,12 @@ from requests.exceptions import RequestException
 
 DATA = Path("data")
 DATA.mkdir(exist_ok=True)
+# Legacy CSV is intentionally retained as a read-only backup during migration.
 CSV_PATH = DATA / "studies.csv"
+STUDIES_DIR = DATA / "studies"
+STUDIES_DIR.mkdir(exist_ok=True)
+DIRTY_PARTITIONS = set()
+MIGRATION_NEEDED = CSV_PATH.exists() and not any(STUDIES_DIR.glob("*.csv.gz"))
 STATE_PATH = DATA / "collector_state.json"
 LOG_PATH = DATA / "collector.log"
 QUEUE_PATH = DATA / "pdf_queue.jsonl"
@@ -211,13 +216,32 @@ def normalize(row):
         out["relevance_score"] = score(out["title"], out["abstract"])
     return out
 
+def partition_for(row):
+    raw_year = str(row.get("year", "") or "").strip()
+    try:
+        year = int(raw_year[:4])
+        if year < 0 or year > 9999:
+            raise ValueError
+        start = (year // 5) * 5
+        return f"{start:04d}-{start + 4:04d}"
+    except (TypeError, ValueError):
+        return "unknown"
+
 def load_records():
     records = {}
+    # Load the new compressed partitions first. The legacy CSV is only a
+    # fallback for keys not yet present in the partitioned store.
+    for path in sorted(STUDIES_DIR.glob("*.csv.gz")):
+        with gzip.open(path, "rt", encoding="utf-8", newline="") as f:
+            for raw in csv.DictReader(f):
+                row = normalize(raw)
+                if row["dedupe_key"]:
+                    records[row["dedupe_key"]] = row
     if CSV_PATH.exists():
         with CSV_PATH.open(encoding="utf-8-sig", newline="") as f:
             for raw in csv.DictReader(f):
                 row = normalize(raw)
-                if row["dedupe_key"]:
+                if row["dedupe_key"] and row["dedupe_key"] not in records:
                     records[row["dedupe_key"]] = row
     return records
 
@@ -229,20 +253,37 @@ def upsert(records, row):
     row["dedupe_key"] = k
     if k in records:
         old = records[k]
+        DIRTY_PARTITIONS.add(partition_for(old))
         for field in FIELDS:
             if not row.get(field):
                 row[field] = old.get(field, "")
         sources = set(filter(None, (old.get("source", "") + ";" + row.get("source", "")).split(";")))
         row["source"] = ";".join(sorted(sources))
     records[k] = row
+    DIRTY_PARTITIONS.add(partition_for(row))
 
 def write_records(records):
-    tmp = CSV_PATH.with_suffix(".tmp")
-    with tmp.open("w", encoding="utf-8", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=FIELDS)
-        writer.writeheader()
-        writer.writerows(records.values())
-    tmp.replace(CSV_PATH)
+    global MIGRATION_NEEDED
+    if MIGRATION_NEEDED:
+        DIRTY_PARTITIONS.update(partition_for(row) for row in records.values())
+    if not DIRTY_PARTITIONS:
+        return
+    grouped = {}
+    for row in records.values():
+        partition = partition_for(row)
+        if partition in DIRTY_PARTITIONS:
+            grouped.setdefault(partition, []).append(row)
+    for partition in sorted(DIRTY_PARTITIONS):
+        path = STUDIES_DIR / f"{partition}.csv.gz"
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        rows = grouped.get(partition, [])
+        with gzip.open(tmp, "wt", encoding="utf-8", newline="", compresslevel=6) as f:
+            writer = csv.DictWriter(f, fieldnames=FIELDS)
+            writer.writeheader()
+            writer.writerows(rows)
+        tmp.replace(path)
+    DIRTY_PARTITIONS.clear()
+    MIGRATION_NEEDED = False
 
 def queue_pdf(row, pdf_url, license_name=""):
     if not pdf_url or not pdf_url.startswith("https://"):
