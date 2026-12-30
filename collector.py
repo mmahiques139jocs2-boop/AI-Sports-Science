@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """AI Sports Science metadata collector.
 Sources: PubMed, Europe PMC and OpenAlex.
-Runs in short resumable batches; stores metadata and an OA-PDF processing queue.
+Runs resumable metadata-only collection batches.
 """
 import csv, gzip, json, os, time
 import xml.etree.ElementTree as ET
-from datetime import date, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import requests
