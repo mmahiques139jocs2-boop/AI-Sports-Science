@@ -518,6 +518,8 @@ def run_pubmed(records, state, started):
 
         w = windows[idx]
         term = f'({COMMON_QUERY}) AND ("{w["start"]}"[Date - Publication] : "{w["end"]}"[Date - Publication])'
+        if "uid_start" in w and "uid_end" in w:
+            term += f' AND ("{w["uid_start"]}"[UID] : "{w["uid_end"]}"[UID])'
         offset = int(state.get("pubmed_retstart", 0))
 
         # History sessions expire, so create a fresh one on each window/run.
@@ -530,31 +532,43 @@ def run_pubmed(records, state, started):
 
         count, webenv, querykey = history
 
-        # PubMed E-utilities cannot reliably fetch beyond the first 10,000
-        # records of one History search. Split dense date windows before
-        # fetching, including windows whose saved offset is already > 9,000.
+        # E-Utilities limits one History search to 10,000 retrievable
+        # records. Publication dates alone cannot split old records because
+        # year-only citations are indexed as January 1. Partition dense
+        # windows by PubMed UID ranges instead.
         if count > PUBMED_WINDOW_LIMIT:
-            start_day = date.fromisoformat(w["start"])
-            end_day = date.fromisoformat(w["end"])
-            if start_day >= end_day:
-                raise RuntimeError(
-                    f"PubMed returned {count} results for a one-day window "
-                    f"({w['start']}); cannot safely split it further."
+            if "uid_start" not in w or "uid_end" not in w:
+                w["uid_start"] = 1
+                w["uid_end"] = 999999999
+                state["pubmed_windows"] = windows
+                state["pubmed_retstart"] = 0
+                save_state(state)
+                log(
+                    f"PubMed window {w['start']}..{w['end']} has {count} results; "
+                    "enabling UID-range partitioning."
                 )
-            midpoint = start_day + (end_day - start_day) // 2
-            left = {"start": start_day.isoformat(), "end": midpoint.isoformat()}
-            right = {"start": (midpoint + timedelta(days=1)).isoformat(),
-                     "end": end_day.isoformat()}
+                history = None
+                active_window_index = None
+                continue
+
+            uid_start = int(w["uid_start"])
+            uid_end = int(w["uid_end"])
+            if uid_start >= uid_end:
+                raise RuntimeError(
+                    f"PubMed UID range {uid_start}..{uid_end} still has "
+                    f"{count} results; cannot split further."
+                )
+            midpoint = (uid_start + uid_end) // 2
+            left = {**w, "uid_start": uid_start, "uid_end": midpoint}
+            right = {**w, "uid_start": midpoint + 1, "uid_end": uid_end}
             windows[idx:idx + 1] = [left, right]
             state["pubmed_windows"] = windows
             state["pubmed_window_index"] = idx
             state["pubmed_retstart"] = 0
             save_state(state)
             log(
-                f"PubMed window {w['start']}..{w['end']} has {count} results "
-                f"(limit {PUBMED_WINDOW_LIMIT}); split into "
-                f"{left['start']}..{left['end']} and "
-                f"{right['start']}..{right['end']}."
+                f"PubMed UID range {uid_start}..{uid_end} has {count} results "
+                f"(limit {PUBMED_WINDOW_LIMIT}); split at {midpoint}."
             )
             history = None
             active_window_index = None
