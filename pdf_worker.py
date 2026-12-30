@@ -45,38 +45,46 @@ def save_queue(items):
     tmp.replace(QUEUE)
 
 def extract(item):
-    url=item.get("pdf_url","")
+    url=item.get("download_url") or item.get("pdf_url") or item.get("text_url","")
     if not url.startswith("https://"):
-        raise ValueError("PDF URL must use HTTPS")
+        raise ValueError("Full-text URL must use HTTPS")
     response=requests.get(url,timeout=TIMEOUT,headers={"User-Agent":"AI-Sports-Science-PDF-worker/1.0"})
     response.raise_for_status()
     content=response.content
     if len(content)>MAX_BYTES:
-        raise ValueError(f"PDF exceeds size limit ({len(content)} bytes)")
-    if not content.startswith(b"%PDF"):
-        raise ValueError("URL did not return a PDF document")
-    doc=fitz.open(stream=content,filetype="pdf")
-    pages=[]
-    for page in doc:
-        pages.append(page.get_text("text"))
-    text="\n\n".join(pages)
+        raise ValueError(f"Full-text file exceeds size limit ({len(content)} bytes)")
+    doc=None
+    if content.startswith(b"%PDF"):
+        doc=fitz.open(stream=content,filetype="pdf")
+        pages=[page.get_text("text") for page in doc]
+        file_type="pdf"
+        page_count=len(doc)
+    else:
+        content_type=(response.headers.get("Content-Type") or "").lower()
+        if item.get("file_type") != "text" and "text" not in content_type and "xml" not in content_type:
+            raise ValueError("URL did not return a PDF or an explicitly queued text file")
+        pages=[content.decode("utf-8",errors="replace")]
+        file_type="text"
+        page_count=0
+    text="\\n\\n".join(pages)
     if not text.strip():
-        raise ValueError("PDF has no extractable text; OCR is not configured")
+        raise ValueError("Full-text file contains no extractable text")
     title=item.get("title","")
-    # Lightweight section segmentation, not a claim of perfect scientific parsing.
     headings=[]
     for line in text.splitlines():
         s=line.strip()
-        if 3 < len(s) < 100 and re.match(r"^(abstract|introduction|methods?|materials and methods|results|discussion|conclusion|references)\b",s,re.I):
+        if 3 < len(s) < 100 and re.match(r"^(abstract|introduction|methods?|materials and methods|results|discussion|conclusion|references)\\b",s,re.I):
             headings.append(s)
     result={
         "id":stable_id(item),"pmid":item.get("pmid",""),"pmcid":item.get("pmcid",""),
         "doi":item.get("doi",""),"title":title,"source_url":item.get("source_url",""),
-        "pdf_url":url,"license":item.get("license",""),"processed_utc":now(),
-        "page_count":len(doc),"text_characters":len(text),"detected_headings":headings,
-        "text":text
+        "pdf_url":item.get("pdf_url",""),"text_url":item.get("text_url",""),
+        "download_url":url,"file_type":file_type,"license":item.get("license",""),
+        "processed_utc":now(),"page_count":page_count,
+        "text_characters":len(text),"detected_headings":headings,"text":text
     }
-    doc.close()
+    if doc is not None:
+        doc.close()
     target=OUT/(stable_id(item)+".json")
     tmp=target.with_suffix(".tmp")
     tmp.write_text(json.dumps(result,ensure_ascii=False),encoding="utf-8")
