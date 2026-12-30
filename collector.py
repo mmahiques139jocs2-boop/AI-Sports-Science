@@ -307,6 +307,36 @@ def write_records(records):
         MIGRATION_MARKER.write_text("Legacy CSV migrated to compressed 5-year partitions.\\n", encoding="utf-8")
     MIGRATION_NEEDED = False
 
+def pmc_discovery_known(pmcid):
+    """Avoid repeatedly checking PMCID records already represented in the queue ledger."""
+    if not QUEUE_PATH.exists():
+        return False
+    with QUEUE_PATH.open("r", encoding="utf-8") as f:
+        for line in f:
+            try:
+                item = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            existing_id = item.get("id") or item.get("pmcid") or item.get("pmid") or item.get("doi")
+            if str(existing_id) == str(pmcid):
+                return item.get("status") in ("pending", "processing", "completed", "failed", "unavailable")
+    return False
+
+def record_pmc_unavailable(row):
+    """Remember that a PMCID currently has no reusable PMC Cloud full-text file."""
+    QUEUE_PATH.touch(exist_ok=True)
+    pmcid = row.get("pmcid") or ""
+    if pmc_discovery_known(pmcid):
+        return
+    item = {
+        "id": pmcid, "pmid": row.get("pmid", ""), "pmcid": pmcid,
+        "doi": row.get("doi", ""), "title": row.get("title", ""),
+        "source_url": row.get("url", ""), "status": "unavailable",
+        "attempts": 0, "checked_utc": utcnow()
+    }
+    with QUEUE_PATH.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(item, ensure_ascii=False) + "\\n")
+
 def queue_pdf(row, pdf_url="", license_name="", text_url=""):
     """Queue an authorized PMC Cloud PDF, or its plain-text full-text fallback."""
     download_url = pdf_url or text_url
@@ -314,15 +344,8 @@ def queue_pdf(row, pdf_url="", license_name="", text_url=""):
         return False
     QUEUE_PATH.touch(exist_ok=True)
     item_id = row.get("pmcid") or row.get("pmid") or row.get("doi") or hashlib.sha1(download_url.encode()).hexdigest()
-    with QUEUE_PATH.open("r", encoding="utf-8") as queue_file:
-        for line in queue_file:
-            try:
-                existing = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            existing_id = existing.get("id") or existing.get("pmcid") or existing.get("pmid") or existing.get("doi")
-            if str(existing_id) == str(item_id):
-                return False
+    if pmc_discovery_known(item_id):
+        return False
     item = {
         "id": item_id, "pmid": row.get("pmid", ""), "pmcid": row.get("pmcid", ""),
         "doi": row.get("doi", ""), "title": row.get("title", ""),
@@ -341,6 +364,8 @@ def discover_pmc_fulltext(row):
     pmcid = (row.get("pmcid") or "").strip().upper()
     if not pmcid.startswith("PMC") or not pmcid[3:].isdigit():
         return "not_found"
+    if pmc_discovery_known(pmcid):
+        return "already_checked"
     base = "https://pmc-oa-opendata.s3.amazonaws.com/"
     try:
         listing = request_text(base, {"list-type": "2", "prefix": f"{pmcid}."})
@@ -357,12 +382,14 @@ def discover_pmc_fulltext(row):
             metadata = request_json(base + key)
             if str(metadata.get("is_retracted", "")).lower() in ("yes", "true", "1"):
                 log(f"PMC item skipped because it is marked retracted: {pmcid}")
+                record_pmc_unavailable(row)
                 return "not_found"
             pdf_url = metadata.get("pdf_url") or ""
             text_url = metadata.get("text_url") or ""
             license_name = metadata.get("license_code") or ""
             if pdf_url or text_url:
-                return "queued" if queue_pdf(row, pdf_url, license_name, text_url) else "already_queued"
+                return "queued" if queue_pdf(row, pdf_url, license_name, text_url) else "already_checked"
+        record_pmc_unavailable(row)
         return "not_found"
     except Exception as exc:
         log(f"PMC full-text lookup failed for {pmcid}: {type(exc).__name__}: {exc}")
@@ -516,6 +543,8 @@ def run_pubmed(records, state, started):
             )
         for row in rows:
             upsert(records, row)
+            if row.get("pmcid"):
+                discover_pmc_fulltext(row)
 
         # Advance by the requested page size, not the number of unique CSV rows:
         # duplicates are valid search hits and must not stall the pagination.
