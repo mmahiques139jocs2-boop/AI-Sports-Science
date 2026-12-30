@@ -25,6 +25,7 @@ STATE_PATH = DATA / "collector_state.json"
 LOG_PATH = DATA / "collector.log"
 QUEUE_PATH = DATA / "pdf_queue.jsonl"
 PMC_CHECKED_IDS = None
+PMC_DISCOVERY_PAUSED = False
 
 MAX_RUNTIME = int(os.getenv("MAX_RUNTIME_SECONDS", "17400"))
 REQUEST_TIMEOUT = int(os.getenv("REQUEST_TIMEOUT_SECONDS", "12"))
@@ -366,6 +367,9 @@ def queue_pdf(row, pdf_url="", license_name="", text_url=""):
 
 def discover_pmc_fulltext(row):
     """Resolve a PubMed PMCID through NCBI's current PMC AWS Open Data service."""
+    global PMC_DISCOVERY_PAUSED
+    if PMC_DISCOVERY_PAUSED:
+        return "error"
     pmcid = (row.get("pmcid") or "").strip().upper()
     if not pmcid.startswith("PMC") or not pmcid[3:].isdigit():
         return "not_found"
@@ -397,7 +401,9 @@ def discover_pmc_fulltext(row):
         record_pmc_unavailable(row)
         return "not_found"
     except Exception as exc:
+        PMC_DISCOVERY_PAUSED = True
         log(f"PMC full-text lookup failed for {pmcid}: {type(exc).__name__}: {exc}")
+        log("PMC discovery paused for this collector run; it will retry next run.")
         return "error"
 
 def discover_pmc_fulltext_batch(records, state, limit=20):
