@@ -8087,27 +8087,9 @@
     },
     {
       "start": "1968-01-01",
-      "end": "1968-01-01"
-    },
-    {
-      "start": "1968-01-02",
-      "end": "1968-01-02"
-    },
-    {
-      "start": "1968-01-03",
-      "end": "1968-01-04"
-    },
-    {
-      "start": "1968-01-05",
-      "end": "1968-01-08"
-    },
-    {
-      "start": "1968-01-09",
-      "end": "1968-01-16"
-    },
-    {
-      "start": "1968-01-17",
-      "end": "1968-01-31"
+      "end": "1968-01-31",
+      "uid_start": 1,
+      "uid_end": 999999999
     },
     {
       "start": "1968-02-01",
@@ -10950,8 +10932,8 @@
   "next_source": "pubmed",
   "last_source_error": {
     "source": "PubMed",
-    "error": "RuntimeError: PubMed returned 11199 results for a one-day window (1968-01-01); cannot safely split it further.",
-    "recorded_utc": "2026-12-30T21:34:14.917749+00:00"
+    "error": "Previous date-only split replaced by resumable UID-range partitioning.",
+    "recorded_utc": "2026-12-30T21:42:45.274Z"
   },
   "pdf_discovery_cursor": "doi:10.1038/bjc.1958.32"
 }
