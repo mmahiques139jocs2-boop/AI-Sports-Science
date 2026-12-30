@@ -248,9 +248,22 @@ def queue_pdf(row, pdf_url, license_name=""):
     if not pdf_url or not pdf_url.startswith("https://"):
         return
     QUEUE_PATH.touch(exist_ok=True)
-    # Queue is append-only; worker deduplicates by DOI/PMID and status.
+    item_id = row.get("pmcid") or row.get("pmid") or row.get("doi") or hashlib.sha1(pdf_url.encode()).hexdigest()
+
+    # Do not append an already queued item, especially one already completed.
+    # Otherwise a later Europe PMC page could reset its status to pending.
+    with QUEUE_PATH.open("r", encoding="utf-8") as queue_file:
+        for line in queue_file:
+            try:
+                existing = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            existing_id = existing.get("id") or existing.get("pmcid") or existing.get("pmid") or existing.get("doi")
+            if str(existing_id) == str(item_id):
+                return
+
     item = {
-        "id": row.get("pmcid") or row.get("pmid") or row.get("doi") or hashlib.sha1(pdf_url.encode()).hexdigest(),
+        "id": item_id,
         "pmid": row.get("pmid", ""),
         "pmcid": row.get("pmcid", ""),
         "doi": row.get("doi", ""),
@@ -513,19 +526,39 @@ def main():
     records=load_records()
     state=load_state()
     log(f"Start. Existing unique records={len(records)}; max runtime={MAX_RUNTIME}s")
-    for name,fn in (("PubMed",run_pubmed),("Europe PMC",run_epmc),("OpenAlex",run_openalex)):
-        if timed_out(started):
-            log(f"Time budget exhausted before {name}; will resume next run.")
-            break
-        log(f"Starting {name}")
-        try:
-            fn(records,state,started)
-        except Exception as exc:
-            write_records(records); save_state(state)
-            log(f"ERROR {name}: {type(exc).__name__}: {exc}")
-            raise
+
+    # Give PubMed and Europe PMC separate resumable runs. This prevents the
+    # very large historical PubMed sweep from starving PDF discovery in Europe PMC.
+    if not state["completed"]["pubmed"] or not state["completed"]["europe_pmc"]:
+        preferred = state.get("next_source", "pubmed")
+        if preferred not in ("pubmed", "europe_pmc"):
+            preferred = "pubmed"
+        if state["completed"][preferred]:
+            preferred = "europe_pmc" if preferred == "pubmed" else "pubmed"
+        if preferred == "pubmed":
+            name, fn = "PubMed", run_pubmed
+            next_source = "europe_pmc"
+        else:
+            name, fn = "Europe PMC", run_epmc
+            next_source = "pubmed"
+    elif not state["completed"]["openalex"]:
+        name, fn = "OpenAlex", run_openalex
+        next_source = "openalex"
+    else:
+        log("All sources are already complete; nothing to collect.")
+        return
+
+    log(f"Starting {name}")
+    try:
+        fn(records,state,started)
+    except Exception as exc:
+        write_records(records); save_state(state)
+        log(f"ERROR {name}: {type(exc).__name__}: {exc}")
+        raise
+
+    state["next_source"] = next_source
     write_records(records); save_state(state)
-    log(f"Run finished. Unique records={len(records)}; complete={state['completed']}")
+    log(f"Run finished. Source={name}; next={next_source}; unique records={len(records)}; complete={state['completed']}")
 
 if __name__=="__main__":
     main()
