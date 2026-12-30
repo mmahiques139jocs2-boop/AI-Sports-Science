@@ -3,11 +3,10 @@
 Sources: PubMed, Europe PMC and OpenAlex.
 Runs in short resumable batches; stores metadata and an OA-PDF processing queue.
 """
-import csv, gzip, json, os, time, hashlib
+import csv, gzip, json, os, time
 import xml.etree.ElementTree as ET
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, timedelta, timezone
 from pathlib import Path
-from urllib.parse import urlparse
 
 import requests
 from requests.exceptions import RequestException
@@ -23,9 +22,6 @@ DIRTY_PARTITIONS = set()
 MIGRATION_NEEDED = CSV_PATH.exists() and not MIGRATION_MARKER.exists()
 STATE_PATH = DATA / "collector_state.json"
 LOG_PATH = DATA / "collector.log"
-QUEUE_PATH = DATA / "pdf_queue.jsonl"
-PMC_CHECKED_IDS = None
-PMC_DISCOVERY_PAUSED = False
 
 MAX_RUNTIME = int(os.getenv("MAX_RUNTIME_SECONDS", "17400"))
 REQUEST_TIMEOUT = int(os.getenv("REQUEST_TIMEOUT_SECONDS", "12"))
@@ -309,246 +305,6 @@ def write_records(records):
         MIGRATION_MARKER.write_text("Legacy CSV migrated to compressed 5-year partitions.\\n", encoding="utf-8")
     MIGRATION_NEEDED = False
 
-def pmc_discovery_known(pmcid):
-    """Skip queued/completed items and recent negative lookups; retry old negatives."""
-    global PMC_CHECKED_IDS
-    if PMC_CHECKED_IDS is None:
-        PMC_CHECKED_IDS = set()
-        cutoff = datetime.now(timezone.utc) - timedelta(days=30)
-        if QUEUE_PATH.exists():
-            with QUEUE_PATH.open("r", encoding="utf-8") as f:
-                for line in f:
-                    try:
-                        item = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-                    existing_id = str(item.get("id") or item.get("pmcid") or "")
-                    if not existing_id:
-                        continue
-                    status = item.get("status", "")
-                    if status in ("pending", "processing", "completed", "downloading"):
-                        PMC_CHECKED_IDS.add(existing_id)
-                    elif status in ("unavailable", "not_in_dataset", "no_reusable_file", "retracted"):
-                        try:
-                            checked = datetime.fromisoformat(
-                                (item.get("checked_utc") or "").replace("Z", "+00:00")
-                            )
-                            if checked.tzinfo is None:
-                                checked = checked.replace(tzinfo=timezone.utc)
-                            if checked >= cutoff:
-                                PMC_CHECKED_IDS.add(existing_id)
-                        except (TypeError, ValueError):
-                            pass
-    return str(pmcid) in PMC_CHECKED_IDS
-
-def record_pmc_unavailable(row, reason="not_in_dataset"):
-    """Record a confirmed negative lookup for the article's best available identifier."""
-    QUEUE_PATH.touch(exist_ok=True)
-    item_id = (row.get("pmcid") or row.get("pmid") or row.get("doi") or "").strip()
-    if not item_id or pmc_discovery_known(item_id):
-        return
-    item = {
-        "id": item_id, "pmid": row.get("pmid", ""), "pmcid": row.get("pmcid", ""),
-        "doi": row.get("doi", ""), "title": row.get("title", ""),
-        "source_url": row.get("url", ""), "status": reason,
-        "attempts": 0, "checked_utc": utcnow()
-    }
-    with QUEUE_PATH.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(item, ensure_ascii=False) + "\\n")
-    PMC_CHECKED_IDS.add(item_id)
-
-def queue_pdf(row, pdf_url="", license_name="", text_url=""):
-    """Queue an authorized PMC Cloud PDF, or its plain-text full-text fallback."""
-    download_url = pdf_url or text_url
-    if not download_url or not download_url.startswith("https://"):
-        return False
-    QUEUE_PATH.touch(exist_ok=True)
-    item_id = row.get("pmcid") or row.get("pmid") or row.get("doi") or hashlib.sha1(download_url.encode()).hexdigest()
-    if pmc_discovery_known(item_id):
-        return False
-    item = {
-        "id": item_id, "pmid": row.get("pmid", ""), "pmcid": row.get("pmcid", ""),
-        "doi": row.get("doi", ""), "title": row.get("title", ""),
-        "source_url": row.get("url", ""), "pdf_url": pdf_url or "",
-        "text_url": text_url or "", "download_url": download_url,
-        "file_type": "pdf" if pdf_url else "text", "license": license_name or "",
-        "status": "pending", "attempts": 0, "queued_utc": utcnow()
-    }
-    with QUEUE_PATH.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(item, ensure_ascii=False) + "\n")
-    PMC_CHECKED_IDS.add(str(item_id))
-    log(f"PMC full text queued: {item_id}; type={item['file_type']}")
-    return True
-
-def discover_pmc_fulltext(row):
-    """Find reusable full text via PMC Cloud, then Europe PMC OA links/XML."""
-    global PMC_DISCOVERY_PAUSED
-    pmcid = (row.get("pmcid") or "").strip().upper()
-    pmid = (row.get("pmid") or "").strip()
-    doi = (row.get("doi") or "").strip()
-    item_id = pmcid or pmid or doi
-    if not item_id:
-        return "not_found"
-    if pmc_discovery_known(item_id):
-        return "already_checked"
-
-    base = "https://pmc-oa-opendata.s3.amazonaws.com/"
-    found_metadata = False
-
-    # First source: official PMC Cloud dataset, where a PMCID exists.
-    if pmcid.startswith("PMC") and pmcid[3:].isdigit():
-        def list_keys(prefix):
-            xml = request_text(base, {"list-type": "2", "prefix": prefix})
-            root = ET.fromstring(xml)
-            return [node.text for node in root.findall(".//{*}Key") if node.text]
-
-        def version_number(key):
-            filename = key.rsplit("/", 1)[-1]
-            try:
-                return int(filename[len(pmcid) + 1:-5])
-            except (ValueError, IndexError):
-                return 0
-
-        try:
-            keys = list_keys(f"metadata/{pmcid}.")
-            metadata_keys = [
-                key for key in keys
-                if key.rsplit("/", 1)[-1].startswith(pmcid + ".") and key.endswith(".json")
-            ]
-            if not metadata_keys:
-                keys = list_keys(f"{pmcid}.")
-                metadata_keys = [
-                    key for key in keys
-                    if key.rsplit("/", 1)[-1].startswith(pmcid + ".") and key.endswith(".json")
-                ]
-            for key in sorted(metadata_keys, key=version_number, reverse=True):
-                metadata = request_json(base + key)
-                found_metadata = True
-                if str(metadata.get("is_retracted", "")).lower() in ("yes", "true", "1"):
-                    continue
-                pdf_url = metadata.get("pdf_url") or ""
-                text_url = metadata.get("text_url") or ""
-                license_name = metadata.get("license_code") or ""
-                if pdf_url or text_url:
-                    if queue_pdf(row, pdf_url, license_name, text_url):
-                        return "queued"
-                    return "already_checked"
-        except Exception as exc:
-            # Do not let a temporary PMC Cloud outage prevent a Europe PMC fallback.
-            log(f"PMC Cloud lookup failed for {pmcid}: {type(exc).__name__}: {exc}; trying Europe PMC.")
-
-    # Second source: Europe PMC core record exposes fullTextUrlList.
-    # Only links explicitly marked Open Access are eligible for automated download.
-    try:
-        epmc_query = ""
-        if pmid:
-            epmc_query = f"EXT_ID:{pmid} AND SRC:MED"
-        elif doi:
-            epmc_query = f'DOI:"{doi}"'
-        if epmc_query:
-            data = request_json(
-                "https://www.ebi.ac.uk/europepmc/webservices/rest/search",
-                {"query": epmc_query, "format": "json", "resultType": "core", "pageSize": 5}
-            )
-            results = (data.get("resultList") or {}).get("result") or []
-            for article in results:
-                if pmid and str(article.get("pmid") or "") != pmid:
-                    continue
-                article_doi = (article.get("doi") or "").lower()
-                if doi and article_doi and article_doi != doi.lower():
-                    continue
-                links = (article.get("fullTextUrlList") or {}).get("fullTextUrl") or []
-                if isinstance(links, dict):
-                    links = [links]
-                oa_links = [
-                    link for link in links
-                    if str(link.get("availabilityCode") or "").upper() == "OA"
-                    and (link.get("url") or "").startswith("https://")
-                ]
-                # Prefer a direct PDF. HTML publisher pages are deliberately not scraped.
-                pdf_link = next(
-                    (link for link in oa_links
-                     if str(link.get("documentStyle") or "").lower() == "pdf"),
-                    None
-                )
-                if pdf_link:
-                    if queue_pdf(row, pdf_link["url"], article.get("license") or "OA", ""):
-                        return "queued"
-                    return "already_checked"
-
-                # Europe PMC's own fullTextXML endpoint is a reusable OA source for PMCIDs.
-                epmc_pmcid = (article.get("pmcid") or pmcid).strip()
-                is_open_access = str(article.get("isOpenAccess") or "").upper() in ("Y", "YES", "TRUE", "1")
-                if is_open_access and epmc_pmcid.startswith("PMC") and epmc_pmcid[3:].isdigit():
-                    xml_url = f"https://www.ebi.ac.uk/europepmc/webservices/rest/{epmc_pmcid}/fullTextXML"
-                    if queue_pdf(row, "", article.get("license") or "OA", xml_url):
-                        return "queued"
-                    return "already_checked"
-
-        # No OA full-text route found after a successful provider lookup.
-        record_pmc_unavailable(row, "no_reusable_file" if found_metadata else "not_in_dataset")
-        log(f"No reusable OA PDF/XML found for {item_id} in PMC Cloud or Europe PMC.")
-        return "not_found"
-    except Exception as exc:
-        PMC_DISCOVERY_PAUSED = True
-        log(f"Europe PMC full-text lookup failed for {item_id}: {type(exc).__name__}: {exc}")
-        log("Full-text discovery paused for this collector run; it will retry next run.")
-        return "error"
-
-def discover_pmc_fulltext_batch(records, state, limit=20):
-    """Resumable retrospective search across all existing PMID/PMCID/DOI records."""
-    if state.get("pdf_discovery_completed"):
-        return
-    cursor = state.get("pdf_discovery_cursor", "")
-    candidates = sorted(
-        (key, row) for key, row in records.items()
-        if key > cursor and any((row.get(field) or "").strip() for field in ("pmcid", "pmid", "doi"))
-    )
-    processed = 0
-    for key, row in candidates:
-        if processed >= limit:
-            break
-        result = discover_pmc_fulltext(row)
-        if result == "error":
-            save_state(state)
-            log(f"Full-text discovery paused at {key}; it will be retried next run.")
-            return
-        state["pdf_discovery_cursor"] = key
-        processed += 1
-        save_state(state)
-    if len(candidates) <= processed:
-        state["pdf_discovery_completed"] = True
-        save_state(state)
-        log("Retrospective full-text discovery completed for existing records.")
-    else:
-        log(f"Retrospective full-text checkpoint: {processed} records checked this run; {len(candidates)-processed} remain in this range.")
-
-def discover_pmc_fulltext_batch(records, state, limit=20):
-    """Resumable backfill for PMCID records collected before PDF discovery was connected."""
-    if state.get("pdf_discovery_completed"):
-        return
-    cursor = state.get("pdf_discovery_cursor", "")
-    candidates = sorted((key, row) for key, row in records.items()
-                        if key > cursor and (row.get("pmcid") or "").strip())
-    processed = 0
-    for key, row in candidates:
-        if processed >= limit:
-            break
-        result = discover_pmc_fulltext(row)
-        if result == "error":
-            save_state(state)
-            log(f"PMC discovery paused at {key}; it will be retried next run.")
-            return
-        state["pdf_discovery_cursor"] = key
-        processed += 1
-        save_state(state)
-    if len(candidates) <= processed:
-        state["pdf_discovery_completed"] = True
-        save_state(state)
-        log("PMC full-text backfill completed for existing records.")
-    else:
-        log(f"PMC full-text backfill checkpoint: {processed} records checked this run.")
-
 def pubmed_windows():
     today = date.today()
     windows = []
@@ -716,8 +472,6 @@ def run_pubmed(records, state, started):
             )
         for row in rows:
             upsert(records, row)
-            if row.get("pmcid"):
-                discover_pmc_fulltext(row)
 
         # Advance by the requested page size, not the number of unique CSV rows:
         # duplicates are valid search hits and must not stall the pagination.
@@ -853,11 +607,6 @@ def main():
     if "pubmed" not in enabled_sources:
         log("PubMed is disabled; no configured source is available in this collector run.")
         return
-
-    # Resumable PMC Cloud backfill; independent of paused providers.
-    # Run even if the PubMed historical metadata sweep has already completed.
-    if not state.get("pdf_discovery_completed"):
-        discover_pmc_fulltext_batch(records, state, limit=int(os.getenv("PMC_LOOKUPS_PER_RUN", "20")))
 
     if state["completed"]["pubmed"]:
         log("PubMed historical sweep is already complete; no other sources are enabled.")
