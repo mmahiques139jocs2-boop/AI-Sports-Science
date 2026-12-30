@@ -101,11 +101,31 @@ def save_state(state):
 def timed_out(start):
     return time.monotonic() - start >= MAX_RUNTIME
 
+LAST_REQUEST_AT = 0.0
+MIN_REQUEST_INTERVAL = 0.4  # Conservative global pacing: at most 2.5 requests/second.
+
+def paced_request():
+    global LAST_REQUEST_AT
+    now = time.monotonic()
+    wait = MIN_REQUEST_INTERVAL - (now - LAST_REQUEST_AT)
+    if wait > 0:
+        time.sleep(wait)
+    LAST_REQUEST_AT = time.monotonic()
+
+def retry_delay(response, attempt):
+    retry_after = response.headers.get("Retry-After") if response is not None else None
+    if retry_after:
+        try:
+            return min(120.0, max(1.0, float(retry_after)))
+        except ValueError:
+            pass
+    return min(90.0, 5.0 * (2 ** attempt))
+
 def request_json(url, params=None, method="GET", data=None):
     last_error = None
-    # Short retries: never let one failing endpoint consume the whole run.
-    for attempt in range(3):
+    for attempt in range(5):
         try:
+            paced_request()
             timeout = min(REQUEST_TIMEOUT, max(3, MAX_RUNTIME - 5))
             if method == "POST":
                 r = SESSION.post(url, params=params, data=data, timeout=timeout)
@@ -118,24 +138,31 @@ def request_json(url, params=None, method="GET", data=None):
             return payload
         except (RequestException, ValueError) as exc:
             last_error = exc
-            log(f"API retry {attempt+1}/3 {url}: {type(exc).__name__}: {exc}")
-            if attempt < 2:
-                time.sleep(1 + attempt * 2)
+            response = getattr(exc, "response", None)
+            status = getattr(response, "status_code", None)
+            delay = retry_delay(response, attempt) if status == 429 or status == 503 else min(30.0, 2.0 ** attempt)
+            log(f"API retry {attempt+1}/5 {url}: {type(exc).__name__}: {exc}; waiting {delay:.1f}s")
+            if attempt < 4:
+                time.sleep(delay)
     raise RuntimeError(f"API request failed after retries: {last_error}")
 
 def request_bytes(url, data):
     last = None
-    for attempt in range(3):
+    for attempt in range(5):
         try:
+            paced_request()
             r = SESSION.post(url, data=data, timeout=REQUEST_TIMEOUT)
             r.raise_for_status()
             return r.content
         except RequestException as exc:
             last = exc
-            log(f"Download retry {attempt+1}/3: {exc}")
-            if attempt < 2:
-                time.sleep(1 + attempt * 2)
-    raise RuntimeError(f"Download failed: {last}")
+            response = getattr(exc, "response", None)
+            status = getattr(response, "status_code", None)
+            delay = retry_delay(response, attempt) if status == 429 or status == 503 else min(30.0, 2.0 ** attempt)
+            log(f"Download retry {attempt+1}/5: {exc}; waiting {delay:.1f}s")
+            if attempt < 4:
+                time.sleep(delay)
+    raise RuntimeError(f"Download failed after retries: {last}")
 
 def classify(title, abstract, pubtype=""):
     t = f"{title} {abstract} {pubtype}".lower()
@@ -249,27 +276,22 @@ def pubmed_windows():
         cur = nxt
     return windows
 
-def split_window(windows, idx):
-    w = windows[idx]
-    a, b = date.fromisoformat(w["start"]), date.fromisoformat(w["end"])
-    if a >= b:
-        raise RuntimeError(f"Single-day PubMed window exceeds {PUBMED_WINDOW_LIMIT}; narrow query.")
-    mid = a + timedelta(days=(b-a).days//2)
-    windows[idx:idx+1] = [
-        {"start": a.isoformat(), "end": mid.isoformat()},
-        {"start": (mid+timedelta(days=1)).isoformat(), "end": b.isoformat()}
-    ]
-
-def pubmed_count(term):
-    data = request_json("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi",
-        {"db":"pubmed","term":term,"retmax":0,"retmode":"json","usehistory":"n"})
+def pubmed_history_search(term):
+    """Create a fresh NCBI History session for a query and return its count/key."""
+    data = request_json(
+        "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi",
+        {"db":"pubmed","term":term,"retmax":0,"retmode":"json","usehistory":"y","sort":"pub date"}
+    )
     result = data.get("esearchresult")
     if not isinstance(result, dict) or "count" not in result:
         raise RuntimeError(f"PubMed response missing esearchresult.count: {str(data)[:800]}")
     try:
-        return int(result["count"])
+        count = int(result["count"])
     except (TypeError, ValueError):
         raise RuntimeError(f"PubMed returned invalid count: {result.get('count')!r}")
+    if count and (not result.get("webenv") or not result.get("querykey")):
+        raise RuntimeError("PubMed did not return WebEnv/querykey for History retrieval.")
+    return count, result.get("webenv"), result.get("querykey")
 
 def parse_pubmed(xml):
     root = ET.fromstring(xml)
@@ -313,54 +335,77 @@ def run_pubmed(records, state, started):
         state["pubmed_window_index"] = 0
         state["pubmed_retstart"] = 0
         save_state(state)
+
     base = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/"
+    active_window_index = None
+    history = None
+
     while not timed_out(started):
-        idx = int(state["pubmed_window_index"])
+        idx = int(state.get("pubmed_window_index", 0))
         windows = state["pubmed_windows"]
         if idx >= len(windows):
             state["completed"]["pubmed"] = True
             save_state(state)
             log("PubMed historical sweep completed.")
             return
+
         w = windows[idx]
         term = f'({COMMON_QUERY}) AND ("{w["start"]}"[Date - Publication] : "{w["end"]}"[Date - Publication])'
-        count = pubmed_count(term)
-        if count > PUBMED_WINDOW_LIMIT:
-            split_window(windows, idx)
-            state["pubmed_windows"] = windows
-            state["pubmed_retstart"] = 0
-            save_state(state)
-            log(f"Split crowded PubMed window {w['start']}..{w['end']} ({count}).")
-            continue
         offset = int(state.get("pubmed_retstart", 0))
+
+        # History sessions expire, so create a fresh one on each window/run.
+        # The saved offset allows a restarted workflow to resume the same window.
+        if active_window_index != idx or history is None:
+            count, webenv, querykey = pubmed_history_search(term)
+            history = (count, webenv, querykey)
+            active_window_index = idx
+            log(f"PubMed window {w['start']}..{w['end']}: {count} results; resuming at {offset}.")
+
+        count, webenv, querykey = history
         if count == 0 or offset >= count:
             state["pubmed_window_index"] = idx + 1
             state["pubmed_retstart"] = 0
             save_state(state)
+            history = None
+            active_window_index = None
             continue
-        n = min(BATCH_SIZE, count-offset)
-        search = request_json(base+"esearch.fcgi", {
-            "db":"pubmed","term":term,"retmax":n,"retstart":offset,
-            "sort":"pub date","retmode":"json"
+
+        n = min(BATCH_SIZE, count - offset)
+        xml = request_bytes(base + "efetch.fcgi", {
+            "db":"pubmed",
+            "query_key":querykey,
+            "WebEnv":webenv,
+            "retstart":offset,
+            "retmax":n,
+            "retmode":"xml"
         })
-        result = search.get("esearchresult")
-        if not isinstance(result, dict) or not isinstance(result.get("idlist"), list):
-            raise RuntimeError(f"PubMed ESearch page malformed: {str(search)[:800]}")
-        ids = result["idlist"]
-        if not ids:
-            raise RuntimeError("PubMed returned an empty page before the expected end; cursor not advanced.")
-        xml = request_bytes(base+"efetch.fcgi", {"db":"pubmed","id":",".join(ids),"retmode":"xml"})
-        for row in parse_pubmed(xml):
-            upsert(records,row)
-        state["pubmed_retstart"] = offset + len(ids)
+        rows = parse_pubmed(xml)
+        if not rows:
+            raise RuntimeError(
+                f"PubMed EFetch returned no articles for {w['start']}..{w['end']} "
+                f"at offset {offset} (expected up to {n}); checkpoint preserved."
+            )
+        for row in rows:
+            upsert(records, row)
+
+        # Advance by the requested page size, not the number of unique CSV rows:
+        # duplicates are valid search hits and must not stall the pagination.
+        state["pubmed_retstart"] = offset + n
         if state["pubmed_retstart"] >= count:
             state["pubmed_window_index"] = idx + 1
             state["pubmed_retstart"] = 0
+            history = None
+            active_window_index = None
+
         write_records(records)
         save_state(state)
-        log(f"PubMed {w['start']}..{w['end']}: {min(offset+len(ids),count)}/{count}; unique={len(records)}")
-        time.sleep(0.35)
-    write_records(records); save_state(state)
+        log(
+            f"PubMed {w['start']}..{w['end']}: "
+            f"{min(offset+n,count)}/{count}; batch={len(rows)}; unique={len(records)}"
+        )
+
+    write_records(records)
+    save_state(state)
     log("PubMed paused at safe checkpoint.")
 
 def run_epmc(records,state,started):
