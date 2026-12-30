@@ -4474,3 +4474,6 @@
 [2026-12-30T11:37:44.574300+00:00] Split crowded PubMed window 1967-01-01..1967-01-04 (9139).
 [2026-12-30T11:37:44.766596+00:00] Split crowded PubMed window 1967-01-01..1967-01-02 (9128).
 [2026-12-30T11:37:46.566135+00:00] ERROR PubMed: RuntimeError: Single-day PubMed window exceeds 9000; narrow query.
+[2026-12-30T13:05:54.133652+00:00] Start. Existing unique records=203266; max runtime=17400s
+[2026-12-30T13:05:54.133754+00:00] Starting PubMed
+[2026-12-30T13:05:55.690920+00:00] ERROR PubMed: RuntimeError: Single-day PubMed window exceeds 9000; narrow query.
