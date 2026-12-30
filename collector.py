@@ -310,10 +310,11 @@ def write_records(records):
     MIGRATION_NEEDED = False
 
 def pmc_discovery_known(pmcid):
-    """Fast in-memory check for PMCID records already represented in the queue ledger."""
+    """Skip queued/completed items and recent negative lookups; retry old negatives."""
     global PMC_CHECKED_IDS
     if PMC_CHECKED_IDS is None:
         PMC_CHECKED_IDS = set()
+        cutoff = datetime.now(timezone.utc) - timedelta(days=30)
         if QUEUE_PATH.exists():
             with QUEUE_PATH.open("r", encoding="utf-8") as f:
                 for line in f:
@@ -321,26 +322,40 @@ def pmc_discovery_known(pmcid):
                         item = json.loads(line)
                     except json.JSONDecodeError:
                         continue
-                    existing_id = item.get("id") or item.get("pmcid") or item.get("pmid") or item.get("doi")
-                    if existing_id:
-                        PMC_CHECKED_IDS.add(str(existing_id))
+                    existing_id = str(item.get("id") or item.get("pmcid") or "")
+                    if not existing_id:
+                        continue
+                    status = item.get("status", "")
+                    if status in ("pending", "processing", "completed", "downloading"):
+                        PMC_CHECKED_IDS.add(existing_id)
+                    elif status in ("unavailable", "not_in_dataset", "retracted"):
+                        try:
+                            checked = datetime.fromisoformat(
+                                (item.get("checked_utc") or "").replace("Z", "+00:00")
+                            )
+                            if checked.tzinfo is None:
+                                checked = checked.replace(tzinfo=timezone.utc)
+                            if checked >= cutoff:
+                                PMC_CHECKED_IDS.add(existing_id)
+                        except (TypeError, ValueError):
+                            pass
     return str(pmcid) in PMC_CHECKED_IDS
 
-def record_pmc_unavailable(row):
-    """Remember that a PMCID currently has no reusable PMC Cloud full-text file."""
+def record_pmc_unavailable(row, reason="not_in_dataset"):
+    """Record a confirmed negative lookup; transient failures are never recorded here."""
     QUEUE_PATH.touch(exist_ok=True)
-    pmcid = row.get("pmcid") or ""
-    if pmc_discovery_known(pmcid):
+    pmcid = (row.get("pmcid") or "").strip().upper()
+    if not pmcid or pmc_discovery_known(pmcid):
         return
     item = {
         "id": pmcid, "pmid": row.get("pmid", ""), "pmcid": pmcid,
         "doi": row.get("doi", ""), "title": row.get("title", ""),
-        "source_url": row.get("url", ""), "status": "unavailable",
+        "source_url": row.get("url", ""), "status": reason,
         "attempts": 0, "checked_utc": utcnow()
     }
     with QUEUE_PATH.open("a", encoding="utf-8") as f:
         f.write(json.dumps(item, ensure_ascii=False) + "\n")
-    PMC_CHECKED_IDS.add(str(pmcid))
+    PMC_CHECKED_IDS.add(pmcid)
 
 def queue_pdf(row, pdf_url="", license_name="", text_url=""):
     """Queue an authorized PMC Cloud PDF, or its plain-text full-text fallback."""
@@ -366,7 +381,7 @@ def queue_pdf(row, pdf_url="", license_name="", text_url=""):
     return True
 
 def discover_pmc_fulltext(row):
-    """Resolve a PubMed PMCID through NCBI's current PMC AWS Open Data service."""
+    """Find a PMCID in the current PMC AWS dataset using its metadata index."""
     global PMC_DISCOVERY_PAUSED
     if PMC_DISCOVERY_PAUSED:
         return "error"
@@ -375,30 +390,62 @@ def discover_pmc_fulltext(row):
         return "not_found"
     if pmc_discovery_known(pmcid):
         return "already_checked"
+
     base = "https://pmc-oa-opendata.s3.amazonaws.com/"
+
+    def list_keys(prefix):
+        xml = request_text(base, {"list-type": "2", "prefix": prefix})
+        root = ET.fromstring(xml)
+        return [
+            node.text for node in root.findall(".//{*}Key")
+            if node.text
+        ]
+
+    def version_number(key):
+        filename = key.rsplit("/", 1)[-1]
+        try:
+            return int(filename[len(pmcid) + 1:-5])
+        except (ValueError, IndexError):
+            return 0
+
     try:
-        listing = request_text(base, {"list-type": "2", "prefix": f"{pmcid}."})
-        root = ET.fromstring(listing)
-        keys = [n.text for n in root.findall(".//{*}Key")
-                if n.text and n.text.endswith(".json") and n.text.startswith(pmcid + ".")]
-        def version_number(key):
-            name = key.rsplit("/", 1)[-1]
-            try:
-                return int(name[len(pmcid) + 1:-5])
-            except (ValueError, IndexError):
-                return 0
-        for key in sorted(keys, key=version_number, reverse=True):
+        # Current PMC documentation explicitly provides a metadata/ index.
+        # Keep the article-prefix lookup as a fallback for compatibility.
+        keys = list_keys(f"metadata/{pmcid}.")
+        metadata_keys = [
+            key for key in keys
+            if key.rsplit("/", 1)[-1].startswith(pmcid + ".")
+            and key.endswith(".json")
+        ]
+        if not metadata_keys:
+            keys = list_keys(f"{pmcid}.")
+            metadata_keys = [
+                key for key in keys
+                if key.rsplit("/", 1)[-1].startswith(pmcid + ".")
+                and key.endswith(".json")
+            ]
+
+        if not metadata_keys:
+            record_pmc_unavailable(row, "not_in_dataset")
+            log(f"PMC dataset has no metadata entry for {pmcid}.")
+            return "not_found"
+
+        for key in sorted(metadata_keys, key=version_number, reverse=True):
             metadata = request_json(base + key)
             if str(metadata.get("is_retracted", "")).lower() in ("yes", "true", "1"):
-                log(f"PMC item skipped because it is marked retracted: {pmcid}")
-                record_pmc_unavailable(row)
-                return "not_found"
+                log(f"PMC version is retracted; checking other versions: {key}")
+                continue
             pdf_url = metadata.get("pdf_url") or ""
             text_url = metadata.get("text_url") or ""
             license_name = metadata.get("license_code") or ""
             if pdf_url or text_url:
-                return "queued" if queue_pdf(row, pdf_url, license_name, text_url) else "already_checked"
-        record_pmc_unavailable(row)
+                queued = queue_pdf(row, pdf_url, license_name, text_url)
+                if queued:
+                    return "queued"
+                return "already_checked"
+
+        record_pmc_unavailable(row, "no_reusable_file")
+        log(f"PMC metadata found for {pmcid}, but no non-retracted PDF/text file was listed.")
         return "not_found"
     except Exception as exc:
         PMC_DISCOVERY_PAUSED = True
