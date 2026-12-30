@@ -10918,13 +10918,14 @@
       "end": "2026-12-30"
     }
   ],
-  "pubmed_window_index": 2004,
-  "pubmed_retstart": 6900,
+  "pubmed_window_index": 2011,
+  "pubmed_retstart": 900,
   "epmc_cursor": "*",
   "openalex_cursor": "*",
   "completed": {
     "pubmed": false,
     "europe_pmc": false,
     "openalex": false
-  }
+  },
+  "next_source": "europe_pmc"
 }
