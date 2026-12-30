@@ -18,8 +18,9 @@ DATA.mkdir(exist_ok=True)
 CSV_PATH = DATA / "studies.csv"
 STUDIES_DIR = DATA / "studies"
 STUDIES_DIR.mkdir(exist_ok=True)
+MIGRATION_MARKER = STUDIES_DIR / ".migration_complete"
 DIRTY_PARTITIONS = set()
-MIGRATION_NEEDED = CSV_PATH.exists() and not any(STUDIES_DIR.glob("*.csv.gz"))
+MIGRATION_NEEDED = CSV_PATH.exists() and not MIGRATION_MARKER.exists()
 STATE_PATH = DATA / "collector_state.json"
 LOG_PATH = DATA / "collector.log"
 QUEUE_PATH = DATA / "pdf_queue.jsonl"
@@ -283,6 +284,8 @@ def write_records(records):
             writer.writerows(rows)
         tmp.replace(path)
     DIRTY_PARTITIONS.clear()
+    if MIGRATION_NEEDED:
+        MIGRATION_MARKER.write_text("Legacy CSV migrated to compressed 5-year partitions.\\n", encoding="utf-8")
     MIGRATION_NEEDED = False
 
 def queue_pdf(row, pdf_url, license_name=""):
