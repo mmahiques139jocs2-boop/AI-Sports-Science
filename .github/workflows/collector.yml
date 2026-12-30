@@ -20,7 +20,7 @@ jobs:
       MAX_RUNTIME_SECONDS: "5400"
       REQUEST_TIMEOUT_SECONDS: "12"
       ENABLED_SOURCES: "pubmed"
-      PMC_LOOKUPS_PER_RUN: "100"
+      PMC_LOOKUPS_PER_RUN: "500"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
