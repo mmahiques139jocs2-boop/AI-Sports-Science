@@ -328,7 +328,7 @@ def pmc_discovery_known(pmcid):
                     status = item.get("status", "")
                     if status in ("pending", "processing", "completed", "downloading"):
                         PMC_CHECKED_IDS.add(existing_id)
-                    elif status in ("unavailable", "not_in_dataset", "retracted"):
+                    elif status in ("unavailable", "not_in_dataset", "no_reusable_file", "retracted"):
                         try:
                             checked = datetime.fromisoformat(
                                 (item.get("checked_utc") or "").replace("Z", "+00:00")
@@ -342,20 +342,20 @@ def pmc_discovery_known(pmcid):
     return str(pmcid) in PMC_CHECKED_IDS
 
 def record_pmc_unavailable(row, reason="not_in_dataset"):
-    """Record a confirmed negative lookup; transient failures are never recorded here."""
+    """Record a confirmed negative lookup for the article's best available identifier."""
     QUEUE_PATH.touch(exist_ok=True)
-    pmcid = (row.get("pmcid") or "").strip().upper()
-    if not pmcid or pmc_discovery_known(pmcid):
+    item_id = (row.get("pmcid") or row.get("pmid") or row.get("doi") or "").strip()
+    if not item_id or pmc_discovery_known(item_id):
         return
     item = {
-        "id": pmcid, "pmid": row.get("pmid", ""), "pmcid": pmcid,
+        "id": item_id, "pmid": row.get("pmid", ""), "pmcid": row.get("pmcid", ""),
         "doi": row.get("doi", ""), "title": row.get("title", ""),
         "source_url": row.get("url", ""), "status": reason,
         "attempts": 0, "checked_utc": utcnow()
     }
     with QUEUE_PATH.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(item, ensure_ascii=False) + "\n")
-    PMC_CHECKED_IDS.add(pmcid)
+        f.write(json.dumps(item, ensure_ascii=False) + "\\n")
+    PMC_CHECKED_IDS.add(item_id)
 
 def queue_pdf(row, pdf_url="", license_name="", text_url=""):
     """Queue an authorized PMC Cloud PDF, or its plain-text full-text fallback."""
@@ -478,7 +478,8 @@ def discover_pmc_fulltext(row):
 
                 # Europe PMC's own fullTextXML endpoint is a reusable OA source for PMCIDs.
                 epmc_pmcid = (article.get("pmcid") or pmcid).strip()
-                if epmc_pmcid.startswith("PMC") and epmc_pmcid[3:].isdigit():
+                is_open_access = str(article.get("isOpenAccess") or "").upper() in ("Y", "YES", "TRUE", "1")
+                if is_open_access and epmc_pmcid.startswith("PMC") and epmc_pmcid[3:].isdigit():
                     xml_url = f"https://www.ebi.ac.uk/europepmc/webservices/rest/{epmc_pmcid}/fullTextXML"
                     if queue_pdf(row, "", article.get("license") or "OA", xml_url):
                         return "queued"
