@@ -529,6 +529,37 @@ def run_pubmed(records, state, started):
             log(f"PubMed window {w['start']}..{w['end']}: {count} results; resuming at {offset}.")
 
         count, webenv, querykey = history
+
+        # PubMed E-utilities cannot reliably fetch beyond the first 10,000
+        # records of one History search. Split dense date windows before
+        # fetching, including windows whose saved offset is already > 9,000.
+        if count > PUBMED_WINDOW_LIMIT:
+            start_day = date.fromisoformat(w["start"])
+            end_day = date.fromisoformat(w["end"])
+            if start_day >= end_day:
+                raise RuntimeError(
+                    f"PubMed returned {count} results for a one-day window "
+                    f"({w['start']}); cannot safely split it further."
+                )
+            midpoint = start_day + (end_day - start_day) // 2
+            left = {"start": start_day.isoformat(), "end": midpoint.isoformat()}
+            right = {"start": (midpoint + timedelta(days=1)).isoformat(),
+                     "end": end_day.isoformat()}
+            windows[idx:idx + 1] = [left, right]
+            state["pubmed_windows"] = windows
+            state["pubmed_window_index"] = idx
+            state["pubmed_retstart"] = 0
+            save_state(state)
+            log(
+                f"PubMed window {w['start']}..{w['end']} has {count} results "
+                f"(limit {PUBMED_WINDOW_LIMIT}); split into "
+                f"{left['start']}..{left['end']} and "
+                f"{right['start']}..{right['end']}."
+            )
+            history = None
+            active_window_index = None
+            continue
+
         if count == 0 or offset >= count:
             state["pubmed_window_index"] = idx + 1
             state["pubmed_retstart"] = 0
