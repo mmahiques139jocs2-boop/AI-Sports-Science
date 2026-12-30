@@ -10931,6 +10931,6 @@
   "last_source_error": {
     "source": "PubMed",
     "error": "RuntimeError: Download failed after retries: 400 Client Error: Bad Request for url: https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi",
-    "recorded_utc": "2026-12-30T20:21:14.105187+00:00"
+    "recorded_utc": "2026-12-30T20:49:40.120889+00:00"
   }
 }
