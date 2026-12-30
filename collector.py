@@ -19,7 +19,7 @@ STATE_PATH = DATA / "collector_state.json"
 LOG_PATH = DATA / "collector.log"
 QUEUE_PATH = DATA / "pdf_queue.jsonl"
 
-MAX_RUNTIME = int(os.getenv("MAX_RUNTIME_SECONDS", "120"))
+MAX_RUNTIME = int(os.getenv("MAX_RUNTIME_SECONDS", "17400"))
 REQUEST_TIMEOUT = int(os.getenv("REQUEST_TIMEOUT_SECONDS", "12"))
 BATCH_SIZE = 100
 PUBMED_WINDOW_LIMIT = 9000
