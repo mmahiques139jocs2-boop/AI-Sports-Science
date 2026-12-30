@@ -19,6 +19,7 @@ jobs:
     env:
       MAX_RUNTIME_SECONDS: "3600"
       REQUEST_TIMEOUT_SECONDS: "12"
+      ENABLED_SOURCES: "pubmed"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
