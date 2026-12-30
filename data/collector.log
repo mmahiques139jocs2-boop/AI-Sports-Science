@@ -5069,3 +5069,14 @@
 [2026-12-30T20:49:40.120759+00:00] Download retry 5/5: 400 Client Error: Bad Request for url: https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi; waiting 16.0s
 [2026-12-30T20:49:40.127592+00:00] ERROR PubMed: RuntimeError: Download failed after retries: 400 Client Error: Bad Request for url: https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi
 [2026-12-30T20:49:40.127658+00:00] Source skipped for this run; next source will be pubmed. Checkpoint preserved.
+[2026-12-30T21:10:39.177755+00:00] Start. Existing unique records=254724; max runtime=5400s
+[2026-12-30T21:11:18.904195+00:00] PMC full-text backfill checkpoint: 100 records checked this run.
+[2026-12-30T21:11:18.907572+00:00] Starting PubMed
+[2026-12-30T21:11:19.582314+00:00] PubMed window 1968-01-01..1968-01-31: 11910 results; resuming at 10000.
+[2026-12-30T21:11:19.848957+00:00] Download retry 1/5: 400 Client Error: Bad Request for url: https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi; waiting 1.0s
+[2026-12-30T21:11:21.121831+00:00] Download retry 2/5: 400 Client Error: Bad Request for url: https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi; waiting 2.0s
+[2026-12-30T21:11:23.344125+00:00] Download retry 3/5: 400 Client Error: Bad Request for url: https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi; waiting 4.0s
+[2026-12-30T21:11:27.601834+00:00] Download retry 4/5: 400 Client Error: Bad Request for url: https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi; waiting 8.0s
+[2026-12-30T21:11:35.874542+00:00] Download retry 5/5: 400 Client Error: Bad Request for url: https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi; waiting 16.0s
+[2026-12-30T21:11:35.880771+00:00] ERROR PubMed: RuntimeError: Download failed after retries: 400 Client Error: Bad Request for url: https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi
+[2026-12-30T21:11:35.880838+00:00] Source skipped for this run; next source will be pubmed. Checkpoint preserved.
