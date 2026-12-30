@@ -339,7 +339,7 @@ def record_pmc_unavailable(row):
         "attempts": 0, "checked_utc": utcnow()
     }
     with QUEUE_PATH.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(item, ensure_ascii=False) + "\\n")
+        f.write(json.dumps(item, ensure_ascii=False) + "\n")
     PMC_CHECKED_IDS.add(str(pmcid))
 
 def queue_pdf(row, pdf_url="", license_name="", text_url=""):
@@ -360,7 +360,7 @@ def queue_pdf(row, pdf_url="", license_name="", text_url=""):
         "status": "pending", "attempts": 0, "queued_utc": utcnow()
     }
     with QUEUE_PATH.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(item, ensure_ascii=False) + "\\n")
+        f.write(json.dumps(item, ensure_ascii=False) + "\n")
     PMC_CHECKED_IDS.add(str(item_id))
     log(f"PMC full text queued: {item_id}; type={item['file_type']}")
     return True
