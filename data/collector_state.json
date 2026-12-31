@@ -8187,7 +8187,9 @@
     },
     {
       "start": "1970-01-01",
-      "end": "1970-01-31"
+      "end": "1970-01-31",
+      "uid_start": 1,
+      "uid_end": 999999999
     },
     {
       "start": "1970-02-01",
@@ -8235,7 +8237,9 @@
     },
     {
       "start": "1971-01-01",
-      "end": "1971-01-31"
+      "end": "1971-01-31",
+      "uid_start": 1,
+      "uid_end": 999999999
     },
     {
       "start": "1971-02-01",
@@ -8283,7 +8287,9 @@
     },
     {
       "start": "1972-01-01",
-      "end": "1972-01-31"
+      "end": "1972-01-31",
+      "uid_start": 1,
+      "uid_end": 999999999
     },
     {
       "start": "1972-02-01",
@@ -8331,7 +8337,9 @@
     },
     {
       "start": "1973-01-01",
-      "end": "1973-01-31"
+      "end": "1973-01-31",
+      "uid_start": 1,
+      "uid_end": 999999999
     },
     {
       "start": "1973-02-01",
@@ -10922,8 +10930,8 @@
       "end": "2026-12-30"
     }
   ],
-  "pubmed_window_index": 2043,
-  "pubmed_retstart": 3200,
+  "pubmed_window_index": 2091,
+  "pubmed_retstart": 600,
   "epmc_cursor": "*",
   "openalex_cursor": "*",
   "completed": {
@@ -10932,11 +10940,6 @@
     "openalex": false
   },
   "next_source": "pubmed",
-  "last_source_error": {
-    "source": "PubMed",
-    "error": "RuntimeError: Download failed after retries: 500 Server Error: Internal Server Error for url: https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi",
-    "recorded_utc": "2026-12-30T23:00:59.802381+00:00"
-  },
   "pdf_discovery_cursor": "",
   "pdf_discovery_completed": false
 }
