@@ -8387,7 +8387,9 @@
     },
     {
       "start": "1974-01-01",
-      "end": "1974-01-31"
+      "end": "1974-01-31",
+      "uid_start": 1,
+      "uid_end": 999999999
     },
     {
       "start": "1974-02-01",
@@ -8435,7 +8437,9 @@
     },
     {
       "start": "1975-01-01",
-      "end": "1975-01-31"
+      "end": "1975-01-31",
+      "uid_start": 1,
+      "uid_end": 999999999
     },
     {
       "start": "1975-02-01",
@@ -8483,7 +8487,9 @@
     },
     {
       "start": "1976-01-01",
-      "end": "1976-01-31"
+      "end": "1976-01-31",
+      "uid_start": 1,
+      "uid_end": 999999999
     },
     {
       "start": "1976-02-01",
@@ -10930,8 +10936,8 @@
       "end": "2026-12-30"
     }
   ],
-  "pubmed_window_index": 2091,
-  "pubmed_retstart": 600,
+  "pubmed_window_index": 2119,
+  "pubmed_retstart": 100,
   "epmc_cursor": "*",
   "openalex_cursor": "*",
   "completed": {
