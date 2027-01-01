@@ -8787,7 +8787,9 @@
     },
     {
       "start": "1982-01-01",
-      "end": "1982-01-31"
+      "end": "1982-01-31",
+      "uid_start": 1,
+      "uid_end": 999999999
     },
     {
       "start": "1982-02-01",
@@ -10946,8 +10948,8 @@
       "end": "2026-12-30"
     }
   ],
-  "pubmed_window_index": 2185,
-  "pubmed_retstart": 1000,
+  "pubmed_window_index": 2196,
+  "pubmed_retstart": 1600,
   "epmc_cursor": "*",
   "openalex_cursor": "*",
   "completed": {
